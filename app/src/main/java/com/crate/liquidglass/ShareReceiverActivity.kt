@@ -29,7 +29,7 @@ class ShareReceiverActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: ""
-        val extractedUrl = Regex("https?://\S+").find(sharedText)?.value ?: sharedText
+        val extractedUrl = Regex("""https?://\S+""").find(sharedText)?.value ?: sharedText
 
         val db = CrateDbHelper(this)
         val prefs = PrefsStore(this)
@@ -82,7 +82,6 @@ class ShareReceiverActivity : ComponentActivity() {
                         )
                     )
 
-                    // Action selector for laptop/Mac beam
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(BeamAction.SCAN_FAST, BeamAction.ARCHIVE_REEL, BeamAction.INBOX_ONLY).forEach { act ->
                             FilterChip(
@@ -93,7 +92,6 @@ class ShareReceiverActivity : ComponentActivity() {
                         }
                     }
 
-                    // Beam to Windows / Mac / Both
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = {
@@ -121,7 +119,6 @@ class ShareReceiverActivity : ComponentActivity() {
 
                     HorizontalDivider(color = Color(0x22FFFFFF))
 
-                    // Direct Phone Download (Multiple High-Quality Formats!)
                     Text("Or Download Directly on Phone:", color = Color(0xFF9CA3AF), fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(DownloadFormat.MP3_320, DownloadFormat.M4A_BEST, DownloadFormat.FLAC, DownloadFormat.MP4_VIDEO).forEach { f ->
