@@ -13,9 +13,8 @@
     <application
         android:name=".CrateApp"
         android:allowBackup="true"
-        android:extractNativeLibs="true"
         android:icon="@drawable/ic_crate_launcher"
-        android:label="CRATE Liquid Glass"
+        android:label="CRATE"
         android:networkSecurityConfig="@xml/network_security_config"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
@@ -32,15 +31,22 @@
             </intent-filter>
         </activity>
 
-        <!-- Android System Share Sheet Receiver: Instagram, YouTube, Spotify, SoundCloud, Chrome -->
         <activity
             android:name=".ShareReceiverActivity"
             android:exported="true"
-            android:theme="@style/Theme.Crate.Translucent">
+            android:label="CRATE · Beam &amp; Grab"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Crate.Translucent"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
             </intent-filter>
         </activity>
 

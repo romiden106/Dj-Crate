@@ -16,17 +16,28 @@ class AutoSyncWorker(
         val db = CrateDbHelper(applicationContext)
         val prefs = PrefsStore(applicationContext)
 
-        // 1. Discover hosts on Wi-Fi if saved URLs are blank
-        val winUrl = prefs.windowsUrl
-        val macUrl = prefs.macUrl
-        val winUp = CrateApiClient.pingHost(winUrl)
-        val macUp = CrateApiClient.pingHost(macUrl)
+        var winUrl = prefs.windowsUrl
+        var macUrl = prefs.macUrl
+        var winUp = CrateApiClient.pingHost(winUrl)
+        var macUp = CrateApiClient.pingHost(macUrl)
 
-        // 2. Always two-way sync Ideas Vault whenever either computer is online!
+        if (!winUp || !macUp) {
+            val found = CrateApiClient.autoDiscoverHosts()
+            if (!winUp && found["windows"] != null) {
+                winUrl = found["windows"]!!
+                prefs.windowsUrl = winUrl
+                winUp = true
+            }
+            if (!macUp && found["mac"] != null) {
+                macUrl = found["mac"]!!
+                prefs.macUrl = macUrl
+                macUp = true
+            }
+        }
+
         if (winUp) CrateApiClient.syncIdeasTwoWay(winUrl, db)
         if (macUp) CrateApiClient.syncIdeasTwoWay(macUrl, db)
 
-        // 3. If Manual Review Mode is OFF, automatically push pending queued links to online targets!
         if (!prefs.manualReviewMode) {
             val pending = db.getAllBeams().filter { it.status == "pending" }
             for (beam in pending) {

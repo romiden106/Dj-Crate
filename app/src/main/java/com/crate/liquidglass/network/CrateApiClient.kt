@@ -2,8 +2,12 @@ package com.crate.liquidglass.network
 
 import com.crate.liquidglass.data.BeamAction
 import com.crate.liquidglass.data.CrateDbHelper
-import com.crate.liquidglass.data.PhoneIdea
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,17 +15,30 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
 
 object CrateApiClient {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(5000, TimeUnit.MILLISECONDS)
-        .writeTimeout(5000, TimeUnit.MILLISECONDS)
+        .connectTimeout(2200, TimeUnit.MILLISECONDS)
+        .readTimeout(6000, TimeUnit.MILLISECONDS)
+        .writeTimeout(6000, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val fastProbeClient = OkHttpClient.Builder()
+        .connectTimeout(320, TimeUnit.MILLISECONDS)
+        .readTimeout(450, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val proxyDownloadClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     suspend fun pingHost(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
@@ -31,20 +48,6 @@ object CrateApiClient {
             client.newCall(req).execute().use { it.isSuccessful }
         } catch (_: Exception) {
             false
-        }
-    }
-
-    suspend fun getDeviceInfo(baseUrl: String): Pair<String, String>? = withContext(Dispatchers.IO) {
-        if (baseUrl.isBlank()) return@withContext null
-        try {
-            val req = Request.Builder().url("$baseUrl/api/device-info").get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val obj = JSONObject(resp.body?.string() ?: "{}")
-                Pair(obj.optString("os", "unknown"), obj.optString("name", baseUrl))
-            }
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -79,12 +82,8 @@ object CrateApiClient {
         }
     }
 
-    /**
-     * Two-way sync of Ideas Vault (including Folders, Favourites, Likes, Mashup Notes)
-     * between Phone and Windows / MacBook Air!
-     */
-    suspend fun syncIdeasTwoWay(baseUrl: String, db: CrateDbHelper): Int = withContext(Dispatchers.IO) {
-        if (baseUrl.isBlank()) return@withContext 0
+    suspend fun syncIdeasTwoWay(baseUrl: String, db: CrateDbHelper): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext Pair(false, 0)
         try {
             val localIdeas = db.getAllIdeas()
             val arr = JSONArray()
@@ -105,9 +104,9 @@ object CrateApiClient {
             val body = JSONObject().put("ideas", arr).toString().toRequestBody(jsonType)
             val req = Request.Builder().url("$baseUrl/api/sync/ideas").post(body).build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext 0
+                if (!resp.isSuccessful) return@withContext Pair(false, 0)
                 val resJson = JSONObject(resp.body?.string() ?: "{}")
-                val merged = resJson.optJSONArray("ideas") ?: return@withContext 0
+                val merged = resJson.optJSONArray("ideas") ?: return@withContext Pair(true, 0)
                 for (i in 0 until merged.length()) {
                     val o = merged.getJSONObject(i)
                     db.upsertIdea(
@@ -123,48 +122,126 @@ object CrateApiClient {
                         createdAt = o.optString("created_at")
                     )
                 }
-                merged.length()
+                Pair(true, merged.length())
             }
         } catch (_: Exception) {
-            0
+            Pair(false, 0)
         }
     }
 
-    /**
-     * Listens briefly on UDP port 9749 for CRATE Desktop beacons (Windows & Mac broadcast every 2s).
-     * Never conflicts with GlassBridge!
-     */
-    suspend fun discoverHostsUdp(listenMs: Long = 2600L): Map<String, String> = withContext(Dispatchers.IO) {
-        val found = mutableMapOf<String, String>()
-        var socket: DatagramSocket? = null
+    suspend fun downloadViaDesktopProxy(
+        baseUrl: String,
+        url: String,
+        ext: String,
+        destDir: File
+    ): File? = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext null
         try {
-            socket = DatagramSocket(null).apply {
-                reuseAddress = true
-                bind(InetSocketAddress(9749))
-                soTimeout = 700
-            }
-            val buf = ByteArray(512)
-            val endAt = System.currentTimeMillis() + listenMs
-            while (System.currentTimeMillis() < endAt) {
-                try {
-                    val packet = DatagramPacket(buf, buf.size)
-                    socket.receive(packet)
-                    val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                    val obj = JSONObject(msg)
-                    if (obj.optString("app") == "CRATE") {
-                        val os = obj.optString("os", "windows").lowercase()
-                        val port = obj.optInt("port", 9740)
-                        val ip = packet.address.hostAddress ?: continue
-                        val key = if (os.contains("mac") || os.contains("darwin")) "mac" else "windows"
-                        found[key] = "http://$ip:$port"
-                    }
-                } catch (_: Exception) {
+            val payload = JSONObject().apply {
+                put("url", url)
+                put("format", ext)
+            }.toString().toRequestBody(jsonType)
+            val req = Request.Builder().url("$baseUrl/api/phone-proxy-download").post(payload).build()
+            proxyDownloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val cd = resp.header("Content-Disposition") ?: ""
+                val fname = cd.substringAfter("filename=\"", "").substringBefore("\"", "")
+                    .ifBlank { "CRATE_${System.currentTimeMillis()}.$ext" }
+                val outFile = File(destDir, fname)
+                resp.body?.byteStream()?.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
                 }
+                if (outFile.exists() && outFile.length() > 1024) outFile else null
             }
         } catch (_: Exception) {
-        } finally {
-            try { socket?.close() } catch (_: Exception) {}
+            null
         }
+    }
+
+    private fun getLocalSubnets(): List<String> {
+        val prefixes = mutableSetOf<String>()
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val parts = ip.split(".")
+                        if (parts.size == 4) prefixes.add("${parts[0]}.${parts[1]}.${parts[2]}")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return prefixes.toList()
+    }
+
+    suspend fun autoDiscoverHosts(): Map<String, String> = coroutineScope {
+        val found = mutableMapOf<String, String>()
+
+        val udpJob = async(Dispatchers.IO) {
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(9749))
+                    soTimeout = 500
+                }
+                val buf = ByteArray(512)
+                val endAt = System.currentTimeMillis() + 1800L
+                while (System.currentTimeMillis() < endAt) {
+                    try {
+                        val packet = DatagramPacket(buf, buf.size)
+                        socket.receive(packet)
+                        val obj = JSONObject(String(packet.data, 0, packet.length, Charsets.UTF_8))
+                        if (obj.optString("app") == "CRATE") {
+                            val os = obj.optString("os", "windows").lowercase()
+                            val port = obj.optInt("port", 9740)
+                            val ip = packet.address.hostAddress ?: continue
+                            val key = if (os.contains("mac") || os.contains("darwin")) "mac" else "windows"
+                            synchronized(found) { found[key] = "http://$ip:$port" }
+                        }
+                    } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { socket?.close() } catch (_: Exception) {}
+            }
+        }
+
+        val scanJob = async(Dispatchers.IO) {
+            val subnets = getLocalSubnets()
+            val sem = Semaphore(48)
+            val tasks = subnets.flatMap { prefix ->
+                (1..254).map { host ->
+                    async(Dispatchers.IO) {
+                        sem.withPermit {
+                            val url = "http://$prefix.$host:9740"
+                            try {
+                                val req = Request.Builder().url("$url/api/device-info").get().build()
+                                fastProbeClient.newCall(req).execute().use { resp ->
+                                    if (resp.isSuccessful) {
+                                        val obj = JSONObject(resp.body?.string() ?: "{}")
+                                        if (obj.optString("app") == "CRATE") {
+                                            val os = obj.optString("os", "windows").lowercase()
+                                            val key = if (os.contains("mac") || os.contains("darwin")) "mac" else "windows"
+                                            synchronized(found) { found[key] = url }
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+            tasks.awaitAll()
+        }
+
+        udpJob.await()
+        scanJob.await()
         found
     }
 }

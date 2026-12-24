@@ -13,14 +13,9 @@ class PrefsStore(context: Context) {
         get() = prefs.getString("mac_url", "") ?: ""
         set(v) = prefs.edit().putString("mac_url", normalizeUrl(v)).apply()
 
-    // true = Manual Review (pick which queued links to beam/process); false = Hands-Free Auto-Process!
     var manualReviewMode: Boolean
         get() = prefs.getBoolean("manual_review_mode", false)
         set(v) = prefs.edit().putBoolean("manual_review_mode", v).apply()
-
-    var defaultTarget: String
-        get() = prefs.getString("default_target", "BOTH") ?: "BOTH"
-        set(v) = prefs.edit().putString("default_target", v).apply()
 
     private fun normalizeUrl(raw: String): String {
         val s = raw.trim().trimEnd('/')

@@ -12,19 +12,39 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class CrateApp : Application() {
+    companion object {
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ytDlpReady = MutableStateFlow(false)
+        val ytDlpStatus = MutableStateFlow("Initializing yt-dlp...")
+    }
+
     override fun onCreate() {
         super.onCreate()
-        CoroutineScope(Dispatchers.IO).launch {
+        appScope.launch {
             try {
                 YoutubeDL.getInstance().init(this@CrateApp)
                 FFmpeg.getInstance().init(this@CrateApp)
-                Log.i("CRATE", "yt-dlp & FFmpeg initialized successfully")
+                ytDlpReady.value = true
+                ytDlpStatus.value = "Updating yt-dlp..."
+                try {
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(
+                        this@CrateApp,
+                        YoutubeDL.UpdateChannel.NIGHTLY
+                    )
+                    ytDlpStatus.value = "yt-dlp ready ($status)"
+                } catch (e: Exception) {
+                    Log.w("CRATE", "yt-dlp update skipped: ${e.message}")
+                    ytDlpStatus.value = "yt-dlp ready"
+                }
             } catch (e: Exception) {
-                Log.e("CRATE", "yt-dlp init warning: ${e.message}")
+                Log.e("CRATE", "yt-dlp init error: ${e.message}")
+                ytDlpStatus.value = "yt-dlp init failed"
             }
         }
 

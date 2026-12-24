@@ -61,7 +61,6 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
 
-    // --- QUEUED BEAMS ---
     fun addQueuedBeam(url: String, note: String, target: String, action: String): Long {
         val cv = ContentValues().apply {
             put("url", url.trim())
@@ -103,7 +102,6 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
         writableDatabase.delete("queued_beams", "id=?", arrayOf(id.toString()))
     }
 
-    // --- IDEAS VAULT (WITH FOLDERS & TWO-WAY SYNC UID) ---
     fun upsertIdea(
         title: String,
         artist: String = "",
@@ -157,9 +155,7 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
 
     fun setIdeasFolder(ids: List<Long>, folderName: String) {
         val cv = ContentValues().apply { put("folder_name", folderName.trim()) }
-        for (id in ids) {
-            writableDatabase.update("ideas", cv, "id=?", arrayOf(id.toString()))
-        }
+        for (id in ids) writableDatabase.update("ideas", cv, "id=?", arrayOf(id.toString()))
     }
 
     fun toggleIdeaFlag(id: Long, field: String, value: Boolean) {
@@ -171,7 +167,6 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
         writableDatabase.delete("ideas", "id=?", arrayOf(id.toString()))
     }
 
-    // --- LOCAL DOWNLOADS ---
     fun addLocalDownload(title: String, url: String, format: String): Long {
         val cv = ContentValues().apply {
             put("title", title)
@@ -184,7 +179,14 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
         return writableDatabase.insert("local_downloads", null, cv)
     }
 
-    fun updateLocalDownload(id: Long, title: String? = null, progress: Int? = null, status: String? = null, filePath: String? = null, errorMsg: String? = null) {
+    fun updateLocalDownload(
+        id: Long,
+        title: String? = null,
+        progress: Int? = null,
+        status: String? = null,
+        filePath: String? = null,
+        errorMsg: String? = null
+    ) {
         val cv = ContentValues()
         if (title != null) cv.put("title", title)
         if (progress != null) cv.put("progress", progress)
@@ -218,6 +220,10 @@ class CrateDbHelper(context: Context) : SQLiteOpenHelper(context, "crate_android
 
     fun deleteLocalDownload(id: Long) {
         writableDatabase.delete("local_downloads", "id=?", arrayOf(id.toString()))
+    }
+
+    fun clearFailedDownloads() {
+        writableDatabase.delete("local_downloads", "status='failed'", null)
     }
 
     private fun nowIso(): String =
